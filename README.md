@@ -1,5 +1,7 @@
 # Automated PDF Pay Stub Parser (Beta)
 
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://paystub-parser.streamlit.app/)
+
 A lightweight Streamlit web app that extracts key structured fields from PDF pay stubs into an editable table and downloadable CSV/JSON—built to eliminate manual data entry for accountants, bookkeepers, and mortgage brokers.
 
 ## Features
