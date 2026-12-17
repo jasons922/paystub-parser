@@ -25,7 +25,7 @@ A lightweight Streamlit web app that extracts key structured fields from PDF pay
 If you prefer to run the parser on your own machine:
 
 ```bash
-git clone [https://github.com/](https://github.com/)<your-username>/<your-repo-name>.git
-cd <your-repo-name>
+git https://github.com/jasons922/paystub-parser.git
+cd paystub-parser
 pip install -r requirements.txt
 streamlit run app.py
