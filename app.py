@@ -312,25 +312,26 @@ if records:
     r1, r2, r3, r4 = st.columns(4)
     r1.metric("Total Stubs", summary.get("total_stubs", len(records)))
     r2.metric("Flagged Stubs", summary.get("flagged_stubs", 0))
-    r3.metric("Avg Risk Score", f"{summary.get('average_risk_score', 0.0):.1f}")
+r3.metric("Avg Risk Score", f"{summary.get('average_risk_score', 0.0):.1f}")
     r4.metric(
         "Risk Split (L / M / H)",
         f"{counts.get('Low', 0)} / {counts.get('Medium', 0)} / {counts.get('High', 0)}",
     )
 
     st.markdown("#### Batch Stubs & Individual Removal")
-    def _render_flag_group(title: str, flags: list[dict], empty_label: str) -> None:
+
+    def render_formatted_flag_group(title: str, flags: list[dict], empty_label: str) -> None:
         st.markdown(f"**{title}**")
         if not flags:
             st.caption(empty_label)
             return
 
-    for flag in flags:
-        code = flag.get("code") or "UNKNOWN_FLAG"
-        severity = str(flag.get("severity") or "info").upper()
-        points = flag.get("points", 0)
-        message = flag.get("message") or "No details provided."
-        st.markdown(f"- `{code}` · **{severity}** (`+{points}` pts) — {message}")
+        for flag in flags:
+            code = flag.get("code") or "UNKNOWN_FLAG"
+            severity = str(flag.get("severity") or "info").upper()
+            points = flag.get("points", 0)
+            message = flag.get("message") or "No details provided."
+            st.markdown(f"- `{code}` · **{severity}** (`+{points}` pts) — {message}")
 
     for idx, rec in enumerate(records):
         ev = rec.get("evaluation", {})
@@ -352,7 +353,7 @@ if records:
                 st.caption("No flags")
         with col_remove:
             if st.button("Remove", key=f"remove_stub_{idx}", type="secondary", use_container_width=True):
-remove_record_at(idx)
+                remove_record_at(idx)
 
         with st.expander(
             f"Flag Details — {fname} ({len(single_flags)} single, {len(batch_flags)} batch)",
