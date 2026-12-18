@@ -352,24 +352,25 @@ if records:
                 st.caption("No flags")
         with col_remove:
             if st.button("Remove", key=f"remove_stub_{idx}", type="secondary", use_container_width=True):
-                remove_record_at(idx)
+remove_record_at(idx)
 
-    with st.expander(
+        with st.expander(
             f"Flag Details — {fname} ({len(single_flags)} single, {len(batch_flags)} batch)",
             expanded=False,
         ):
-    left_col, right_col = st.columns(2)
-    with left_col:
-        render_formatted_flag_group(
-            "Single-Stub Flags",
-            single_flags,
-            "No single-stub document or math flags.",
-        )
-    with right_col:
-        render_formatted_flag_group(
-            "Cross-Batch Flags",
-            batch_flags,
-            "No cross-batch or duplicate flags.",
+            left_col, right_col = st.columns(2)
+            with left_col:
+                render_formatted_flag_group(
+                    "Single-Stub Flags",
+                    single_flags,
+                    "No single-stub document or math flags.",
+                )
+            with right_col:
+                render_formatted_flag_group(
+                    "Cross-Batch Flags",
+                    batch_flags,
+                    "No cross-batch or duplicate flags.",
+                )
         )
 
     st.subheader("3. Selected Stub Metrics")
