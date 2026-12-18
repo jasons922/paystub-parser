@@ -320,10 +320,10 @@ if records:
 
     st.markdown("#### Batch Stubs & Individual Removal")
     def _render_flag_group(title: str, flags: list[dict], empty_label: str) -> None:
-    st.markdown(f"**{title}**")
-    if not flags:
-        st.caption(empty_label)
-        return
+        st.markdown(f"**{title}**")
+        if not flags:
+            st.caption(empty_label)
+            return
 
     for flag in flags:
         code = flag.get("code") or "UNKNOWN_FLAG"
