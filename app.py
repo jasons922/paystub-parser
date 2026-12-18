@@ -312,7 +312,7 @@ if records:
     r1, r2, r3, r4 = st.columns(4)
     r1.metric("Total Stubs", summary.get("total_stubs", len(records)))
     r2.metric("Flagged Stubs", summary.get("flagged_stubs", 0))
-r3.metric("Avg Risk Score", f"{summary.get('average_risk_score', 0.0):.1f}")
+    r3.metric("Avg Risk Score", f"{summary.get('average_risk_score', 0.0):.1f}")
     r4.metric(
         "Risk Split (L / M / H)",
         f"{counts.get('Low', 0)} / {counts.get('Medium', 0)} / {counts.get('High', 0)}",
