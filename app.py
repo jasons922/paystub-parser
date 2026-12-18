@@ -371,7 +371,6 @@ remove_record_at(idx)
                     batch_flags,
                     "No cross-batch or duplicate flags.",
                 )
-        )
 
     st.subheader("3. Selected Stub Metrics")
     table_rows = build_table_rows(records)
