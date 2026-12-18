@@ -355,20 +355,29 @@ def calculate_risk_summary(flags: list[dict]) -> tuple[int, str]:
 
 def apply_batch_flags(records: list[dict], batch_flags: list[list[dict]]) -> list[dict]:
     """
-    Merges per-record batch flags into each record's evaluation dict and
-    recalculates risk_score and risk_level in place. Returns `records`.
+    Replaces per-record batch flags, rebuilds combined flags from single + batch flags,
+    and recalculates risk_score and risk_level in place. Returns `records`.
     """
     for rec, extra_flags in zip(records, batch_flags):
         evaluation = rec.setdefault(
             "evaluation",
-            {"risk_score": 0, "risk_level": "Low", "flags": [], "file_info": {}},
+            {
+                "risk_score": 0,
+                "risk_level": "Low",
+                "single_flags": [],
+                "batch_flags": [],
+                "flags": [],
+                "file_info": {},
+            },
         )
-        flags = evaluation.setdefault("flags", [])
+        single_flags = list(evaluation.get("single_flags") or [])
+        current_batch_flags = list(extra_flags or [])
 
-        if extra_flags:
-            flags.extend(extra_flags)
+        evaluation["single_flags"] = single_flags
+        evaluation["batch_flags"] = current_batch_flags
+        evaluation["flags"] = single_flags + current_batch_flags
 
-        score, level = calculate_risk_summary(flags)
+        score, level = calculate_risk_summary(evaluation["flags"])
         evaluation["risk_score"] = score
         evaluation["risk_level"] = level
 

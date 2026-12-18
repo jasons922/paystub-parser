@@ -54,6 +54,18 @@ def make_flag(
 @pytest.fixture
 def sample_batch_records() -> list[dict]:
     return [
-        make_record("stub_1.pdf", "dup_hash_123", "2026-04-15"),
-        make_record("stub_1_dup.pdf", "dup_hash_123", "2026-04-15"),
+        make_record(
+            "stub_1.pdf",
+            "dup_hash_123",
+            pay_date="2026-04-15",
+            gross_pay="1500.00",
+            ytd_gross="6000.00",
+        ),
+        make_record(
+            "stub_1_dup.pdf",
+            "dup_hash_123",
+            pay_date="2026-04-29",
+            gross_pay="1500.00",
+            ytd_gross="7500.00",
+        ),
     ]

@@ -68,4 +68,8 @@ def test_zero_points_kept_distinct_from_missing_and_none():
     assert "`+0` pts" in lines[1]
     assert "`+0` pts" in lines[2]
     assert "`+0` pts" in lines[3]
-    assert "None" not in lines[3]
+
+    # Check the header/badge portion before the message separator (" — "),
+    # since the message itself legitimately says "None points."
+    badge_part = lines[3].split(" — ", 1)[0]
+    assert "None" not in badge_part

@@ -38,11 +38,30 @@ def test_resetting_session_state_clears_records_and_summary_metrics(sample_batch
     }
 
 
+
 def test_removing_duplicate_stub_recomputes_remaining_batch_flags():
     records = [
-        make_record("stub_1.pdf", "dup_hash_123", "2026-04-15"),
-        make_record("stub_1_dup.pdf", "dup_hash_123", "2026-04-15"),
-        make_record("stub_2.pdf", "unique_hash_456", "2026-04-30"),
+        make_record(
+            "stub_1.pdf",
+            "dup_hash_123",
+            pay_date="2026-04-15",
+            gross_pay="1500.00",
+            ytd_gross="6000.00",
+        ),
+        make_record(
+            "stub_1_dup.pdf",
+            "dup_hash_123",
+            pay_date="2026-04-29",
+            gross_pay="1500.00",
+            ytd_gross="7500.00",
+        ),
+        make_record(
+            "stub_2.pdf",
+            "unique_hash_456",
+            pay_date="2026-05-13",
+            gross_pay="1500.00",
+            ytd_gross="9000.00",
+        ),
     ]
 
     initial_flags = cross_check_batch(records)
