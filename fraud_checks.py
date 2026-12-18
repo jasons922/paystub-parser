@@ -370,18 +370,64 @@ def apply_batch_flags(records: list[dict], batch_flags: list[list[dict]]) -> lis
                 "file_info": {},
             },
         )
-        single_flags = list(evaluation.get("single_flags") or [])
-        current_batch_flags = list(extra_flags or [])
 
-        evaluation["single_flags"] = single_flags
+        # Preserve single_flags across recomputations; infer them if only `flags` existed.
+        if "single_flags" not in evaluation:
+            existing_flags = list(evaluation.get("flags") or [])
+            previous_batch = list(evaluation.get("batch_flags") or [])
+            if previous_batch and len(existing_flags) >= len(previous_batch):
+                single_flags = existing_flags[: len(existing_flags) - len(previous_batch)]
+            else:
+                single_flags = existing_flags
+        else:
+            single_flags = list(evaluation.get("single_flags") or [])
+
+        current_batch_flags = [dict(flag) for flag in (extra_flags or [])]
+
+        evaluation["single_flags"] = [dict(flag) for flag in single_flags]
         evaluation["batch_flags"] = current_batch_flags
-        evaluation["flags"] = single_flags + current_batch_flags
+        evaluation["flags"] = [dict(flag) for flag in single_flags] + [
+            dict(flag) for flag in current_batch_flags
+        ]
 
         score, level = calculate_risk_summary(evaluation["flags"])
         evaluation["risk_score"] = score
         evaluation["risk_level"] = level
 
     return records
+
+
+def clear_batch_flags(records: list[dict]) -> list[dict]:
+    """
+    Clears batch_flags on every record, restores `flags` to `single_flags`,
+    and recalculates risk_score and risk_level in place. Returns `records`.
+    """
+    empty_batch = [[] for _ in records]
+    return apply_batch_flags(records, empty_batch)
+
+
+def remove_record_from_state(
+    records: list[dict],
+    index: int,
+    archived_records: list[dict] | None = None,
+) -> list[dict]:
+    """
+    Removes a record by index, strips batch flags from any archived copy,
+    and recomputes batch flags on the remaining records (or clears archives if empty).
+    """
+    if 0 <= index < len(records):
+        removed = records.pop(index)
+        if archived_records is not None:
+            clear_batch_flags([removed])
+            archived_records.append(removed)
+        if records:
+            updated_flags = cross_check_batch(records)
+            apply_batch_flags(records, updated_flags)
+        elif archived_records is not None:
+            clear_batch_flags(archived_records)
+            archived_records.clear()
+    return records
+
 
 def summarize_batch_risk(records: list[dict]) -> dict:
     """
