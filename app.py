@@ -5,14 +5,21 @@ import pandas as pd
 import streamlit as st
 from google import genai
 from google.genai import types
-from pypdf import PdfReader
 from pydantic import BaseModel, Field
+from pypdf import PdfReader
+
+from fraud_checks import (
+    apply_batch_flags,
+    cross_check_batch,
+    evaluate_paystub,
+    summarize_batch_risk,
+)
 
 st.set_page_config(page_title="Pay Stub Parser", layout="wide")
 st.title("Pay Stub Parser — Batch & Editable Extraction")
 st.caption(
     "Upload one or more PDF pay stubs to extract gross pay, net pay, taxes, deductions, "
-    "and YTD totals—edit values in the table, then export CSV or JSON."
+    "and YTD totals—review fraud flags, edit values, then export CSV or JSON."
 )
 
 
@@ -31,6 +38,56 @@ class PayStubExtraction(BaseModel):
     confidence_notes: Optional[str] = Field(default=None, description="Notes on any ambiguous or missing figures")
 
 
+def format_flag_group(title: str, flags: list[dict], empty_label: str) -> list[str]:
+    lines = [f"**{title}**"]
+    if not flags:
+        lines.append(empty_label)
+        return lines
+
+    for flag in flags:
+        code = flag.get("code") or "UNKNOWN_FLAG"
+        severity = str(flag.get("severity") or "info").upper()
+        raw_points = flag.get("points")
+        points = 0 if raw_points is None else raw_points
+        message = flag.get("message") or "No details provided."
+        lines.append(f"- `{code}` · **{severity}** (`+{points}` pts) — {message}")
+    return lines
+
+def render_formatted_flag_group(title: str, flags: list[dict], empty_label: str) -> None:
+    lines = format_flag_group(title, flags, empty_label)
+    if not lines:
+        return
+
+    st.markdown(lines[0])
+    body_lines = lines[1:]
+
+    if not flags:
+        for msg in body_lines:
+            st.caption(msg)
+        return
+
+    st.markdown("\n".join(body_lines))
+
+def init_session_state() -> None:
+    st.session_state.setdefault("records", [])
+    st.session_state.setdefault("uploader_key", 0)
+
+
+def clear_batch_state() -> None:
+    st.session_state["records"].clear()
+    st.session_state["uploader_key"] += 1
+
+
+def remove_record_at(index: int) -> None:
+    records = st.session_state.get("records", [])
+    if 0 <= index < len(records):
+        records.pop(index)
+        if records:
+            updated_batch_flags = cross_check_batch(records)
+            apply_batch_flags(records, updated_batch_flags)
+        st.rerun()
+
+
 def extract_pdf_text(file_bytes: bytes) -> list[dict]:
     """Extract text per page for optional inspection/fallback."""
     reader = PdfReader(io.BytesIO(file_bytes))
@@ -39,6 +96,7 @@ def extract_pdf_text(file_bytes: bytes) -> list[dict]:
         text = (page.extract_text() or "").strip()
         pages.append({"page": idx, "char_count": len(text), "text": text})
     return pages
+
 
 def compute_math_warnings(row: dict, tolerance: float = 0.05) -> list[str]:
     """Return human-readable math/consistency warnings for a pay stub row."""
@@ -128,6 +186,27 @@ def parse_paystub_with_gemini(
     return PayStubExtraction.model_validate_json(response.text)
 
 
+def build_table_rows(records: list[dict]) -> list[dict]:
+    """Flatten record parsed fields + risk metadata for table display and export."""
+    rows = []
+    for rec in records:
+        parsed = rec.get("parsed", {})
+        ev = rec.get("evaluation", {})
+        flag_codes = [f.get("code", "") for f in ev.get("flags", []) if f.get("code")]
+        row = {
+            "file_name": rec.get("filename") or rec.get("file_name") or "",
+            "risk_level": ev.get("risk_level", "Low"),
+            "risk_score": ev.get("risk_score", 0),
+            "fraud_flags": ", ".join(flag_codes),
+            **parsed,
+        }
+        row["math_warnings"] = " | ".join(compute_math_warnings(row)) or "OK"
+        rows.append(row)
+    return rows
+
+
+init_session_state()
+
 # Sidebar configuration (keeps API key out of code)
 with st.sidebar:
     st.header("Gemini Settings")
@@ -142,50 +221,70 @@ with st.sidebar:
         index=0,
     )
     st.divider()
-    if st.button("Clear Extracted Results", use_container_width=True):
-        st.session_state.pop("batch_records", None)
+    if st.button("Clear Batch / Reset", use_container_width=True, key="sidebar_clear_batch"):
+        clear_batch_state()
         st.rerun()
     st.caption("Keys entered here stay in your active session and are not hardcoded in `app.py`.")
 
 
+st.subheader("1. Upload & Run Batch Extraction")
 uploaded_files = st.file_uploader(
     "Upload PDF pay stub(s)",
     type=["pdf"],
     accept_multiple_files=True,
+    key=f"paystub_uploader_{st.session_state['uploader_key']}",
 )
 
 if uploaded_files:
-    st.subheader("1. Run Batch Extraction")
     st.write(f"**{len(uploaded_files)}** PDF file(s) selected: `{', '.join(f.name for f in uploaded_files)}`")
 
-    extract_btn = st.button("Extract All Selected PDFs", type="primary")
+    col_extract, col_clear_top = st.columns([2, 1])
+    with col_extract:
+        extract_btn = st.button("Extract All Selected PDFs", type="primary")
+    with col_clear_top:
+        if st.session_state["records"] and st.button("Clear Batch / Reset", key="top_clear_batch"):
+            clear_batch_state()
+            st.rerun()
 
     if extract_btn:
         if not api_key:
             st.error("Please enter your Gemini API key in the sidebar first.")
         else:
             client = genai.Client(api_key=api_key)
-            records = []
-            errors = []
+            newly_extracted: list[dict] = []
+            errors: list[str] = []
             progress = st.progress(0, text="Starting extraction...")
 
             for i, f in enumerate(uploaded_files, start=1):
                 progress.progress(i / len(uploaded_files), text=f"Processing {f.name} ({i}/{len(uploaded_files)})...")
                 try:
+                    raw_bytes = f.getvalue()
                     parsed = parse_paystub_with_gemini(
                         client=client,
                         model_name=model_name,
-                        file_bytes=f.getvalue(),
+                        file_bytes=raw_bytes,
                         filename=f.name,
                     )
-                    records.append({"file_name": f.name, **parsed.model_dump()})
+                    parsed_dict = parsed.model_dump()
+                    evaluation = evaluate_paystub(parsed_dict, file_bytes=raw_bytes)
+                    newly_extracted.append(
+                        {
+                            "filename": f.name,
+                            "parsed": parsed_dict,
+                            "evaluation": evaluation,
+                        }
+                    )
                 except Exception as exc:
                     errors.append(f"{f.name}: {exc}")
 
             progress.empty()
-            if records:
-                st.session_state["batch_records"] = records
-                st.success(f"Extracted {len(records)} of {len(uploaded_files)} pay stub(s).")
+
+            if newly_extracted:
+                st.session_state["records"].extend(newly_extracted)
+                batch_flags = cross_check_batch(st.session_state["records"])
+                apply_batch_flags(st.session_state["records"], batch_flags)
+                st.success(f"Extracted {len(newly_extracted)} of {len(uploaded_files)} pay stub(s).")
+
             for err in errors:
                 st.error(f"Failed on {err}")
 
@@ -199,70 +298,137 @@ if uploaded_files:
                     label=f"{f.name} — Page {p['page']} text",
                     value=p["text"],
                     height=140,
-                    key=f"raw_{f.name}_{p['page']}",
+                    key=f"raw_{st.session_state['uploader_key']}_{f.name}_{p['page']}",
                 )
 
-    batch_records = st.session_state.get("batch_records")
-    if batch_records:
-        st.subheader("2. Summary Metrics (First / Selected Row)")
-        base_df = pd.DataFrame(batch_records)
-        base_df["math_warnings"] = [
-            " | ".join(compute_math_warnings(rec)) or "OK"
-            for rec in base_df.to_dict(orient="records")
-        ]
 
-        selected_idx = 0
-        if len(base_df) > 1:
-            selected_idx = st.selectbox(
-                "Preview metrics for file:",
-                options=range(len(base_df)),
-                format_func=lambda idx: f"{base_df.loc[idx, 'file_name']} — {base_df.loc[idx, 'pay_period'] or 'No period'}",
-            )
+records = st.session_state.get("records", [])
+if records:
+    st.divider()
+    st.subheader("2. Batch Risk Overview")
+    summary = summarize_batch_risk(records)
+    counts = summary.get("counts", {})
 
-        row = base_df.loc[selected_idx]
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Gross Pay", f"${row['gross_pay']:,.2f}" if pd.notna(row["gross_pay"]) else "—")
-        m2.metric("Net Pay", f"${row['net_pay']:,.2f}" if pd.notna(row["net_pay"]) else "—")
-        m3.metric("YTD Gross", f"${row['ytd_gross']:,.2f}" if pd.notna(row["ytd_gross"]) else "—")
+    r1, r2, r3, r4 = st.columns(4)
+    r1.metric("Total Stubs", summary.get("total_stubs", len(records)))
+    r2.metric("Flagged Stubs", summary.get("flagged_stubs", 0))
+    r3.metric("Avg Risk Score", f"{summary.get('average_risk_score', 0.0):.1f}")
+    r4.metric(
+        "Risk Split (L / M / H)",
+        f"{counts.get('Low', 0)} / {counts.get('Medium', 0)} / {counts.get('High', 0)}",
+    )
 
-        m4, m5, m6 = st.columns(3)
-        m4.metric("Taxes", f"${row['taxes']:,.2f}" if pd.notna(row["taxes"]) else "—")
-        m5.metric("Deductions", f"${row['deductions']:,.2f}" if pd.notna(row["deductions"]) else "—")
-        m6.metric("YTD Net", f"${row['ytd_net']:,.2f}" if pd.notna(row["ytd_net"]) else "—")
+    st.markdown("#### Batch Stubs & Individual Removal")
+    def _render_flag_group(title: str, flags: list[dict], empty_label: str) -> None:
+    st.markdown(f"**{title}**")
+    if not flags:
+        st.caption(empty_label)
+        return
 
-        selected_warnings = compute_math_warnings(row.to_dict())
-        if selected_warnings:
-            for w in selected_warnings:
-                st.warning(w)
-        else:
-            st.success("Math check passed: current-period figures reconcile within $0.05.")
+    for flag in flags:
+        code = flag.get("code") or "UNKNOWN_FLAG"
+        severity = str(flag.get("severity") or "info").upper()
+        points = flag.get("points", 0)
+        message = flag.get("message") or "No details provided."
+        st.markdown(f"- `{code}` · **{severity}** (`+{points}` pts) — {message}")
 
-        st.subheader("3. Review & Edit Extracted Fields")
-        st.caption("Click any cell to correct a value or add notes before exporting.")
-        edited_df = st.data_editor(
-            base_df,
-            num_rows="dynamic",
-            use_container_width=True,
-            hide_index=True,
-            key="editable_paystubs_df",
+    for idx, rec in enumerate(records):
+        ev = rec.get("evaluation", {})
+        fname = rec.get("filename") or f"Stub #{idx + 1}"
+        period = rec.get("parsed", {}).get("pay_period") or "No period"
+        level = ev.get("risk_level", "Low")
+        score = ev.get("risk_score", 0)
+        flags = ev.get("flags", [])
+        single_flags = ev.get("single_flags", [])
+        batch_flags = ev.get("batch_flags", [])
+
+        col_stub, col_flags, col_remove = st.columns([4, 4, 1])
+        with col_stub:
+            st.markdown(f"**{fname}** (`{period}`) — **{level}** ({score}/100)")
+        with col_flags:
+            if flags:
+                st.caption(", ".join(f"`{f.get('code')}`" for f in flags if f.get("code")))
+            else:
+                st.caption("No flags")
+        with col_remove:
+            if st.button("Remove", key=f"remove_stub_{idx}", type="secondary", use_container_width=True):
+                remove_record_at(idx)
+
+    with st.expander(
+            f"Flag Details — {fname} ({len(single_flags)} single, {len(batch_flags)} batch)",
+            expanded=False,
+        ):
+    left_col, right_col = st.columns(2)
+    with left_col:
+        render_formatted_flag_group(
+            "Single-Stub Flags",
+            single_flags,
+            "No single-stub document or math flags.",
+        )
+    with right_col:
+        render_formatted_flag_group(
+            "Cross-Batch Flags",
+            batch_flags,
+            "No cross-batch or duplicate flags.",
         )
 
-        st.subheader("4. Export")
-        export_records = edited_df.to_dict(orient="records")
-        col_csv, col_json = st.columns(2)
-        with col_csv:
-            st.download_button(
-                label="Download Combined CSV",
-                data=edited_df.to_csv(index=False),
-                file_name="paystubs_extracted.csv",
-                mime="text/csv",
-                use_container_width=True,
-            )
-        with col_json:
-            st.download_button(
-                label="Download Combined JSON",
-                data=json.dumps(export_records, indent=2, default=str),
-                file_name="paystubs_extracted.json",
-                mime="application/json",
-                use_container_width=True,
-            )
+    st.subheader("3. Selected Stub Metrics")
+    table_rows = build_table_rows(records)
+    base_df = pd.DataFrame(table_rows)
+
+    selected_idx = 0
+    if len(base_df) > 1:
+        selected_idx = st.selectbox(
+            "Preview metrics for file:",
+            options=range(len(base_df)),
+            format_func=lambda idx: f"{base_df.loc[idx, 'file_name']} — {base_df.loc[idx, 'pay_period'] or 'No period'}",
+            key="selected_stub_preview",
+        )
+
+    row = base_df.loc[selected_idx]
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Gross Pay", f"${row['gross_pay']:,.2f}" if pd.notna(row.get("gross_pay")) else "—")
+    m2.metric("Net Pay", f"${row['net_pay']:,.2f}" if pd.notna(row.get("net_pay")) else "—")
+    m3.metric("YTD Gross", f"${row['ytd_gross']:,.2f}" if pd.notna(row.get("ytd_gross")) else "—")
+
+    m4, m5, m6 = st.columns(3)
+    m4.metric("Taxes", f"${row['taxes']:,.2f}" if pd.notna(row.get("taxes")) else "—")
+    m5.metric("Deductions", f"${row['deductions']:,.2f}" if pd.notna(row.get("deductions")) else "—")
+    m6.metric("YTD Net", f"${row['ytd_net']:,.2f}" if pd.notna(row.get("ytd_net")) else "—")
+
+    selected_warnings = compute_math_warnings(row.to_dict())
+    if selected_warnings:
+        for w in selected_warnings:
+            st.warning(w)
+    else:
+        st.success("Math check passed: current-period figures reconcile within $0.05.")
+
+    st.subheader("4. Review & Edit Extracted Fields")
+    st.caption("Click any cell to correct a value or add notes before exporting.")
+    edited_df = st.data_editor(
+        base_df,
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        key=f"editable_paystubs_df_{st.session_state['uploader_key']}",
+    )
+
+    st.subheader("5. Export")
+    export_records = edited_df.to_dict(orient="records")
+    col_csv, col_json = st.columns(2)
+    with col_csv:
+        st.download_button(
+            label="Download Combined CSV",
+            data=edited_df.to_csv(index=False),
+            file_name="paystubs_extracted.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    with col_json:
+        st.download_button(
+            label="Download Combined JSON",
+            data=json.dumps(export_records, indent=2, default=str),
+            file_name="paystubs_extracted.json",
+            mime="application/json",
+            use_container_width=True,
+        )

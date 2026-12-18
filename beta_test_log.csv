@@ -1,0 +1,2 @@
+tester_id,file_name,payroll_layout,is_multi_stub,extracted_gross_pay,actual_gross_pay,extracted_net_pay,actual_net_pay,extracted_taxes,actual_taxes,extracted_deductions,actual_deductions,extracted_ytd_gross,actual_ytd_gross,math_check_status,field_accurate_bool,time_saved_mins,notes_and_edge_cases
+TESTER_01,sample_multi_stub_01.pdf,ADP,TRUE,2450.00,2450.00,1820.50,1820.50,450.00,450.00,179.50,179.50,14700.00,14700.00,OK,TRUE,5,Example row - delete before logging real beta tests. Multi-stub PDF picked latest pay period.
